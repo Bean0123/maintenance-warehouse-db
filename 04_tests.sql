@@ -76,11 +76,25 @@ INSERT INTO ItemReturn (line_id, qty, return_date, condition) VALUES (8, 1, '202
 -- Αναμενόμενο: Σφάλμα από trg_chargeline_update
 UPDATE ChargeLine SET qty = 1000 WHERE line_id = 8;
 
+
 -- ΤΕΣΤ 11: Απόπειρα διαγραφής παραλαβής (διατήρηση ιστορικού)
 -- Αναμενόμενο: Σφάλμα από trg_receipt_no_delete
 DELETE FROM Receipt WHERE receipt_id = 5;
 
 -- ΤΕΣΤ 12: Απόπειρα εισαγωγής μη έγκυρης ημερομηνίας ('yesterday')
--- Αναμενόμενο: Σφάλμα από trg_receipt_check_date
+-- Αναμενόμενο: CHECK constraint failed: date(receipt_date) IS NOT NULL AND date(receipt_date) = receipt_date
 INSERT INTO Receipt (item_id, qty, receipt_date, supplier)
 VALUES (1, 5, 'yesterday', 'Test Supplier');
+
+-- ΤΕΣΤ 13: Απόπειρα μείωσης ποσότητας παραλαβής ώστε το απόθεμα να γίνει αρνητικό
+-- (η παραλαβή 5 είναι 30 τεμ. του είδους 10, ενώ έχουν χρεωθεί 65)
+-- Αναμενόμενο: Σφάλμα από trg_receipt_update
+UPDATE Receipt SET qty = 1 WHERE receipt_id = 5;
+
+-- ΤΕΣΤ 14: Απόπειρα μηδενισμού αρχικού αποθέματος που οδηγεί σε αρνητικό απόθεμα
+-- Αναμενόμενο: Σφάλμα από trg_item_update_initial_stock
+UPDATE Item SET initial_stock = 0 WHERE item_id = 10;
+
+-- ΤΕΣΤ 15: Απόπειρα αλλαγής τύπου είδους που έχει ήδη χρεωθεί
+-- Αναμενόμενο: Σφάλμα από trg_item_update_type
+UPDATE Item SET item_type = 'Αναλώσιμο' WHERE item_id = 1;

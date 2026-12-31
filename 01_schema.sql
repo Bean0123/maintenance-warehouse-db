@@ -221,10 +221,33 @@ BEGIN
     );
 END;
 
--- 11. Έλεγχος εγκυρότητας ημερομηνίας παραλαβής (YYYY-MM-DD)
-CREATE TRIGGER trg_receipt_check_date
-BEFORE INSERT ON Receipt
+
+-- 11. Διόρθωση παραλαβής: το είδος δεν αλλάζει και το απόθεμα δεν γίνεται αρνητικό
+CREATE TRIGGER trg_receipt_update
+BEFORE UPDATE OF item_id, qty ON Receipt
 BEGIN
-    SELECT RAISE(ABORT, 'Σφάλμα: Μη έγκυρη ημερομηνία παραλαβής (απαιτείται YYYY-MM-DD)!')
-    WHERE date(NEW.receipt_date) IS NULL OR date(NEW.receipt_date) <> NEW.receipt_date;
+    SELECT RAISE(ABORT, 'Σφάλμα: Το είδος μιας παραλαβής δεν αλλάζει!')
+    WHERE NEW.item_id <> OLD.item_id;
+
+    SELECT RAISE(ABORT, 'Σφάλμα: Η διόρθωση της παραλαβής θα οδηγούσε σε αρνητικό απόθεμα!')
+    WHERE (SELECT A_available FROM vw_current_stock WHERE item_id = NEW.item_id)
+          + NEW.qty - OLD.qty < 0;
+END;
+
+-- 12. Αλλαγή αρχικού αποθέματος: το απόθεμα δεν γίνεται αρνητικό
+CREATE TRIGGER trg_item_update_initial_stock
+BEFORE UPDATE OF initial_stock ON Item
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Η αλλαγή του αρχικού αποθέματος θα οδηγούσε σε αρνητικό απόθεμα!')
+    WHERE (SELECT A_available FROM vw_current_stock WHERE item_id = NEW.item_id)
+          + NEW.initial_stock - OLD.initial_stock < 0;
+END;
+
+-- 13. Ο τύπος ενός είδους (Επιστρεφόμενο/Αναλώσιμο) δεν αλλάζει αν υπάρχουν χρεώσεις
+CREATE TRIGGER trg_item_update_type
+BEFORE UPDATE OF item_type ON Item
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Ο τύπος ενός είδους με χρεώσεις δεν αλλάζει!')
+    WHERE NEW.item_type <> OLD.item_type
+      AND EXISTS (SELECT 1 FROM ChargeLine WHERE item_id = NEW.item_id);
 END;
