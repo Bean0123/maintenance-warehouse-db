@@ -22,7 +22,7 @@ CREATE TABLE Item (
     unit          TEXT NOT NULL DEFAULT 'τεμ.',
     initial_stock INTEGER NOT NULL DEFAULT 0 CHECK (initial_stock >= 0),
     min_stock     INTEGER NOT NULL DEFAULT 0 CHECK (min_stock >= 0),
-    FOREIGN KEY (category_id) REFERENCES ItemCategory(category_id)
+    FOREIGN KEY (category_id) REFERENCES ItemCategory(category_id) ON DELETE RESTRICT
 );
 
 -- 4. Παραλαβές Αποθήκης
@@ -30,18 +30,20 @@ CREATE TABLE Receipt (
     receipt_id   INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id      INTEGER NOT NULL,
     qty          INTEGER NOT NULL CHECK (qty > 0),
-    receipt_date TEXT NOT NULL,
+    receipt_date TEXT NOT NULL
+        CHECK (date(receipt_date) IS NOT NULL AND date(receipt_date) = receipt_date),
     supplier     TEXT,
-    FOREIGN KEY (item_id) REFERENCES Item(item_id)
+    FOREIGN KEY (item_id) REFERENCES Item(item_id) ON DELETE RESTRICT
 );
 
 -- 5. Δελτία Χρέωσης (Επικεφαλίδα)
 CREATE TABLE ChargeHeader (
     charge_id   INTEGER PRIMARY KEY AUTOINCREMENT,
     crew_id     INTEGER NOT NULL,
-    charge_date TEXT NOT NULL,
+    charge_date TEXT NOT NULL
+        CHECK (date(charge_date) IS NOT NULL AND date(charge_date) = charge_date),
     notes       TEXT,
-    FOREIGN KEY (crew_id) REFERENCES Crew(crew_id)
+    FOREIGN KEY (crew_id) REFERENCES Crew(crew_id) ON DELETE RESTRICT
 );
 
 -- 6. Γραμμές Χρέωσης (ένα είδος ανά δελτίο)
@@ -51,8 +53,8 @@ CREATE TABLE ChargeLine (
     item_id   INTEGER NOT NULL,
     qty       INTEGER NOT NULL CHECK (qty > 0),
     UNIQUE (charge_id, item_id),
-    FOREIGN KEY (charge_id) REFERENCES ChargeHeader(charge_id),
-    FOREIGN KEY (item_id) REFERENCES Item(item_id)
+    FOREIGN KEY (charge_id) REFERENCES ChargeHeader(charge_id) ON DELETE RESTRICT,
+    FOREIGN KEY (item_id) REFERENCES Item(item_id) ON DELETE RESTRICT
 );
 
 -- 7. Επιστροφές Υλικών (ολικές ή τμηματικές)
@@ -60,9 +62,10 @@ CREATE TABLE ItemReturn (
     return_id   INTEGER PRIMARY KEY AUTOINCREMENT,
     line_id     INTEGER NOT NULL,
     qty         INTEGER NOT NULL CHECK (qty > 0),
-    return_date TEXT NOT NULL,
+    return_date TEXT NOT NULL
+        CHECK (date(return_date) IS NOT NULL AND date(return_date) = return_date),
     condition   TEXT,
-    FOREIGN KEY (line_id) REFERENCES ChargeLine(line_id)
+    FOREIGN KEY (line_id) REFERENCES ChargeLine(line_id) ON DELETE RESTRICT
 );
 
 -- Ευρετήρια (Indexes)
@@ -135,4 +138,93 @@ BEGIN
         JOIN ChargeLine cl ON ch.charge_id = cl.charge_id
         WHERE cl.line_id = NEW.line_id
     );
+END;
+
+-- =====================================================================
+-- ΕΠΙΠΛΕΟΝ ΜΗΧΑΝΙΣΜΟΙ ΑΚΕΡΑΙΟΤΗΤΑΣ (UPDATE, NO DELETE & DATE CHECK)
+-- =====================================================================
+
+-- 4. Απαγόρευση διαγραφής παραλαβής (διατήρηση ιστορικού)
+CREATE TRIGGER trg_receipt_no_delete
+BEFORE DELETE ON Receipt
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Δεν επιτρέπεται η διαγραφή παραλαβής (διατήρηση ιστορικού)!');
+END;
+
+-- 5. Απαγόρευση διαγραφής δελτίου χρέωσης (διατήρηση ιστορικού)
+CREATE TRIGGER trg_chargeheader_no_delete
+BEFORE DELETE ON ChargeHeader
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Δεν επιτρέπεται η διαγραφή δελτίου χρέωσης (διατήρηση ιστορικού)!');
+END;
+
+-- 6. Απαγόρευση διαγραφής γραμμής χρέωσης (διατήρηση ιστορικού)
+CREATE TRIGGER trg_chargeline_no_delete
+BEFORE DELETE ON ChargeLine
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Δεν επιτρέπεται η διαγραφή γραμμής χρέωσης (διατήρηση ιστορικού)!');
+END;
+
+-- 7. Απαγόρευση διαγραφής επιστροφής (διατήρηση ιστορικού)
+CREATE TRIGGER trg_itemreturn_no_delete
+BEFORE DELETE ON ItemReturn
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Δεν επιτρέπεται η διαγραφή επιστροφής (διατήρηση ιστορικού)!');
+END;
+
+-- 8. Έλεγχος ενημέρωσης γραμμής χρέωσης
+CREATE TRIGGER trg_chargeline_update
+BEFORE UPDATE OF charge_id, item_id, qty ON ChargeLine
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Το δελτίο και το είδος μιας γραμμής χρέωσης δεν αλλάζουν!')
+    WHERE NEW.charge_id <> OLD.charge_id OR NEW.item_id <> OLD.item_id;
+
+    SELECT RAISE(ABORT, 'Σφάλμα: Η ποσότητα δεν μπορεί να είναι μικρότερη από τις ήδη καταχωρημένες επιστροφές!')
+    WHERE NEW.qty < COALESCE((SELECT SUM(qty) FROM ItemReturn WHERE line_id = OLD.line_id), 0);
+
+    SELECT RAISE(ABORT, 'Σφάλμα: Ανεπαρκές διαθέσιμο απόθεμα για την αύξηση της ποσότητας χρέωσης!')
+    WHERE (NEW.qty - OLD.qty) > (SELECT A_available FROM vw_current_stock WHERE item_id = NEW.item_id);
+END;
+
+-- 9. Έλεγχος ενημέρωσης επιστροφής
+CREATE TRIGGER trg_itemreturn_update
+BEFORE UPDATE OF line_id, qty, return_date ON ItemReturn
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Μια επιστροφή δεν μεταφέρεται σε άλλη γραμμή χρέωσης!')
+    WHERE NEW.line_id <> OLD.line_id;
+
+    SELECT RAISE(ABORT, 'Σφάλμα: Η συνολική ποσότητα επιστροφής υπερβαίνει τη χρεωμένη!')
+    WHERE (
+        COALESCE((SELECT SUM(qty) FROM ItemReturn WHERE line_id = NEW.line_id AND return_id <> OLD.return_id), 0) + NEW.qty
+    ) > (SELECT qty FROM ChargeLine WHERE line_id = NEW.line_id);
+
+    SELECT RAISE(ABORT, 'Σφάλμα: Η ημερομηνία επιστροφής δεν μπορεί να προηγείται της ημερομηνίας χρέωσης!')
+    WHERE NEW.return_date < (
+        SELECT ch.charge_date
+        FROM ChargeLine cl
+        JOIN ChargeHeader ch ON cl.charge_id = ch.charge_id
+        WHERE cl.line_id = NEW.line_id
+    );
+END;
+
+-- 10. Έλεγχος ενημέρωσης ημερομηνίας δελτίου χρέωσης
+CREATE TRIGGER trg_chargeheader_update_date
+BEFORE UPDATE OF charge_date ON ChargeHeader
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Η ημερομηνία χρέωσης δεν μπορεί να είναι μεταγενέστερη υπάρχουσας επιστροφής!')
+    WHERE EXISTS (
+        SELECT 1
+        FROM ChargeLine cl
+        JOIN ItemReturn ir ON ir.line_id = cl.line_id
+        WHERE cl.charge_id = NEW.charge_id
+          AND ir.return_date < NEW.charge_date
+    );
+END;
+
+-- 11. Έλεγχος εγκυρότητας ημερομηνίας παραλαβής (YYYY-MM-DD)
+CREATE TRIGGER trg_receipt_check_date
+BEFORE INSERT ON Receipt
+BEGIN
+    SELECT RAISE(ABORT, 'Σφάλμα: Μη έγκυρη ημερομηνία παραλαβής (απαιτείται YYYY-MM-DD)!')
+    WHERE date(NEW.receipt_date) IS NULL OR date(NEW.receipt_date) <> NEW.receipt_date;
 END;

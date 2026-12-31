@@ -111,6 +111,7 @@ WHERE A_available <= min_stock;
 -- Ερώτημα 9: Ποιο είναι το πλήρες ιστορικό κινήσεων ενός συγκεκριμένου υλικού;
 SELECT
     r.receipt_date AS move_date,
+    1 AS ord,
     'Παραλαβή (+)' AS move_type,
     r.qty,
     COALESCE(r.supplier, '—') AS details
@@ -121,6 +122,7 @@ UNION ALL
 
 SELECT
     ch.charge_date AS move_date,
+    2 AS ord,
     'Χρέωση (-)' AS move_type,
     cl.qty,
     c.name AS details
@@ -133,6 +135,7 @@ UNION ALL
 
 SELECT
     ret.return_date AS move_date,
+    3 AS ord,
     'Επιστροφή (+)' AS move_type,
     ret.qty,
     c.name || ' (' || COALESCE(ret.condition, '—') || ')' AS details
@@ -142,13 +145,14 @@ JOIN ChargeHeader ch ON cl.charge_id = ch.charge_id
 JOIN Crew c ON ch.crew_id = c.crew_id
 WHERE cl.item_id = 1
 
-ORDER BY move_date, move_type;
+ORDER BY move_date, ord;
 
 -- Ερώτημα 10: Ποιος εξοπλισμός παραμένει χρεωμένος σε συνεργεία για περισσότερες από επτά ημέρες;
+-- Ημερομηνία αναφοράς αναφοράς/έργου: 2026-12-31
 SELECT
     cl.line_id,
     ch.charge_date,
-    CAST(julianday('now') - julianday(ch.charge_date) AS INTEGER) AS days_out,
+    CAST(julianday('2026-12-31') - julianday(ch.charge_date) AS INTEGER) AS days_out,
     c.name AS crew_name,
     i.name AS equipment_name,
     cl.qty - COALESCE(SUM(ret.qty), 0) AS pending_qty
@@ -160,5 +164,5 @@ LEFT JOIN ItemReturn ret ON cl.line_id = ret.line_id
 WHERE i.item_type = 'Επιστρεφόμενο'
 GROUP BY cl.line_id, ch.charge_date, c.name, i.name, cl.qty
 HAVING pending_qty > 0
-   AND julianday('now') - julianday(ch.charge_date) > 7
+   AND julianday('2026-12-31') - julianday(ch.charge_date) > 7
 ORDER BY days_out DESC;

@@ -67,3 +67,20 @@ SELECT item_id, name, A_available AS after_qty FROM vw_current_stock WHERE item_
 -- ============================================================================
 INSERT INTO ItemReturn (line_id, qty, return_date, condition) VALUES (8, 1, '2026-10-10', 'Καλή');
 -- Αναμενόμενο μήνυμα: Σφάλμα: Η ημερομηνία επιστροφής δεν μπορεί να προηγείται της ημερομηνίας χρέωσης!
+
+-- =====================================================================
+-- BONUS TESTS (10–12): UPDATE, NO DELETE & ISO DATE VALIDATION
+-- =====================================================================
+
+-- ΤΕΣΤ 10: Απόπειρα αύξησης ποσότητας χρέωσης πάνω από το διαθέσιμο απόθεμα
+-- Αναμενόμενο: Σφάλμα από trg_chargeline_update
+UPDATE ChargeLine SET qty = 1000 WHERE line_id = 8;
+
+-- ΤΕΣΤ 11: Απόπειρα διαγραφής παραλαβής (διατήρηση ιστορικού)
+-- Αναμενόμενο: Σφάλμα από trg_receipt_no_delete
+DELETE FROM Receipt WHERE receipt_id = 5;
+
+-- ΤΕΣΤ 12: Απόπειρα εισαγωγής μη έγκυρης ημερομηνίας ('yesterday')
+-- Αναμενόμενο: Σφάλμα από trg_receipt_check_date
+INSERT INTO Receipt (item_id, qty, receipt_date, supplier)
+VALUES (1, 5, 'yesterday', 'Test Supplier');
